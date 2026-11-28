@@ -1,0 +1,15 @@
+## Interface: 16001, 120100, 120105, 11509
+## Title: iZeroth
+## Notes: A smartphone OS for Azeroth with a public app SDK, notifications, Dynamic Island, and touch gestures. /phone
+## Author: Topping
+## Version: @project-version@
+## IconTexture: Interface\AddOns\iZeroth\Media\i-phone
+## Category-enUS: User Interface
+## X-Category: Miscellaneous
+## X-Website: https://github.com/Topping/iZeroth
+## SavedVariables: iZerothDB
+
+Base.lua
+Kit.lua
+Phone.lua
+Apps.lua

@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="IZEROTH_PHONE" header="IZEROTH">
+		if iZeroth and iZeroth.Toggle then iZeroth.Toggle() end
+	</Binding>
+</Bindings>

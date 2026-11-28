@@ -1,0 +1,7 @@
+package-as: iZeroth
+enable-nolib-creation: no
+
+ignore:
+  - .github
+  - .gitignore
+  - .pkgmeta
