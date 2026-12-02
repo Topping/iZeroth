@@ -1079,7 +1079,7 @@ function Ph.Page(name) return pages[name] end
 -------------------------------------------------------------------------------
 _G["SLASH_IZEROTH1"] = "/phone"
 _G["SLASH_IZEROTH2"] = "/izeroth"
-SlashCmdList = SlashCmdList or {}
+if not SlashCmdList then SlashCmdList = {} end
 SlashCmdList.IZEROTH = function(msg)
     msg = string.lower(string.gsub(msg or "", "^%s*(.-)%s*$", "%1"))
     if msg == "mode" then Ph.SetMode(not Ph.ModeOn())
