@@ -735,7 +735,7 @@ end
 
 local function buildToast()
     toast = CreateFrame("Button", "iZerothPhoneToast", UIParent)
-    toast:SetFrameStrata("DIALOG")
+    toast:SetFrameStrata("MEDIUM")
     toast:SetSize(272, 54)
     K.Panel(toast)
     local tile = K.Tex(toast, "squircle", "ARTWORK", 0)
@@ -967,7 +967,7 @@ end
 local function buildPill()
     if pill then return end
     local p = CreateFrame("Button", "iZerothPill", UIParent)
-    p:SetFrameStrata("DIALOG")
+    p:SetFrameStrata("MEDIUM")
     p:SetSize(PILL_W, PILL_H)
     p:EnableMouse(true)
     p:SetMovable(true)
@@ -1100,7 +1100,7 @@ end
 local function build()
     if frame then return end
     frame = CreateFrame("Frame", "iZerothPhone", UIParent)
-    frame:SetFrameStrata("DIALOG")
+    frame:SetFrameStrata("MEDIUM")
     Quiet("SetToplevel", frame.SetToplevel, frame, true)
     frame:SetSize(PW, PH)
     frame:EnableMouse(true)
