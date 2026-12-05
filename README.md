@@ -14,6 +14,7 @@
 * **[AzNet](https://github.com/Topping/AzNet)** — Decentralized peer-to-peer gossip transport, 189-bit Schnorr identity signatures, and CRDT storage layer.
 * **[iZeroth: Scrolls](https://github.com/Topping/iZeroth_Scrolls)** — Decentralized community boards, nested comment threads, and CRDT voting powered by AzNet.
 * **[iZeroth: Yell](https://github.com/Topping/iZeroth_Yell)** — Live world chatter and microblogging feed on your phone.
+* **[iZeroth: Transit](https://github.com/Topping/iZeroth_Transit)** — Route planner, live boat/zeppelin departures, and interactive map on your phone.
 
 ## Building an App (`SDK v2`)
 

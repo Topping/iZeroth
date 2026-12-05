@@ -31,6 +31,7 @@ Ph.APP_BG, Ph.RED, Ph.BLUE, Ph.GREY = APP_BG, RED, BLUE, hex("5B6470")
 Ph.Rgb = hex
 
 local frame, screen, chrome, bannerClip, banner, toast
+local minimapBtn, pill
 local status = {}
 local islandAct                  -- { id, app, text, icon, color, payload, untilAt }
 local pages, built = {}, {}
@@ -39,6 +40,9 @@ local current = "home"
 local queue = {}                 -- functions run on the next frame
 local modeListeners = {}
 local layoutApps                 -- defined with the home screen
+local unseenCount = 0
+local PILL_W, PILL_BADGE_W, PILL_EXP_W, PILL_H = 56, 68, 228, 28
+local syncLaunchers, showPillNotify, collapsePillNotify
 
 local function now() return GetTime and GetTime() or 0 end
 local function later(fn) queue[#queue + 1] = fn end
@@ -59,6 +63,8 @@ end
 --  Mode and settings
 -------------------------------------------------------------------------------
 function Ph.ModeOn() return Z.DB().on ~= false end
+function Ph.MinimapOn() return Z.DB().minimap ~= false end
+function Ph.PillOn() return Z.DB().pill ~= false end
 local function userScale()
     local s = Num(Z.DB().scale) or 1
     return max(0.8, min(1.3, s))
@@ -68,26 +74,50 @@ Ph.UserScale = userScale
 function Ph.OnMode(fn) modeListeners[#modeListeners + 1] = fn end
 
 -------------------------------------------------------------------------------
---  Placement: the centre in UIParent units (iZerothDB.ui.pos.phone), clamped
+--  Placement: the centre in UIParent units (iZerothDB.ui.pos.phone / pill), clamped
 -------------------------------------------------------------------------------
+local function pillPoint(w)
+    local W, H = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
+    local pw, ph = w or PILL_W, PILL_H
+    local p = K.DB().pos and K.DB().pos.pill
+    local cx, cy
+    if p and Num(p.cx) and Num(p.cy) then cx, cy = p.cx, p.cy else cx, cy = W - 36 - pw / 2, 28 + ph / 2 end
+    cx = max(pw / 2 + 4, min(W - pw / 2 - 4, cx))
+    cy = max(ph / 2 + 4, min(H - ph / 2 - 4, cy))
+    return cx, cy
+end
 local function restPoint()
     local W, H = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
     local s = userScale()
     local w, h = PW * s, PH * s
-    local p = K.DB().pos and K.DB().pos.phone
     local cx, cy
-    if p and Num(p.cx) and Num(p.cy) then cx, cy = p.cx, p.cy else cx, cy = W - 36 - w / 2, 28 + h / 2 end
+    if frame and frame.__fromPill then
+        cx, cy = pillPoint()
+    else
+        local p = K.DB().pos and K.DB().pos.phone
+        if p and Num(p.cx) and Num(p.cy) then cx, cy = p.cx, p.cy else cx, cy = W - 36 - w / 2, 28 + h / 2 end
+    end
     cx = max(w / 2, min(W - w / 2, cx))
     cy = max(h / 2, min(H - h / 2, cy))
     return cx, cy
 end
--- v: 0 = put away (below the screen edge, 94% size), 1 = in hand
+-- v: 0 = put away (folded into pill, or below the screen edge at 94% size), 1 = in hand
 local function anchor(v)
     if frame.__dragging then return end
     local base = userScale()
+    local cx, cy = restPoint()
+    if frame.__fromPill then
+        local px, py = pillPoint()
+        local s = base * (0.22 + 0.78 * v)
+        local curX = px + (cx - px) * v
+        local curY = py + (cy - py) * v
+        frame:SetScale(s)
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", curX / s, curY / s)
+        return
+    end
     local s = base * (0.94 + 0.06 * v)
     frame:SetScale(s)
-    local cx, cy = restPoint()
     local slide = (cy + PH * base / 2 + 16) * (1 - v)
     frame:ClearAllPoints()
     frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / s, (cy - slide) / s)
@@ -100,6 +130,7 @@ local function savePos()
     local d = K.DB()
     d.pos = d.pos or {}
     d.pos.phone = { cx = x * s, cy = y * s }
+    frame.__fromPill = nil
     anchor(1)
 end
 
@@ -739,26 +770,35 @@ function Ph.Notify(id, title, text, glyph, payload)
     local icon, tileC, ink = glyph or (a and a.glyph) or "check", (a and a.color) or C.teal, (a and a.ink) or C.white
     title = title or (a and a.name) or "iZeroth"
     Ph.last = { title = title, body = text, app = id, payload = payload, at = now() }
-    local target
     if Ph.IsShown() then
         if not banner then return end
-        target = banner
         banner.shownAt = now()
         banner:Show()
         K.Tween(banner, "drop", nil, 1, 0.26, placeBanner)
+        banner.title:SetText(title)
+        banner.body:SetText(text or "")
+        K.SetIcon(banner.icon, icon); K.Tint(banner.icon, ink, 1)
+        K.Tint(banner.tile, tileC, 1)
+        banner.app = a and id or nil
+        banner.payload = payload
     else
-        if not toast then buildToast() end
-        target = toast
-        toast.shownAt = now()
-        toast:Show()
-        K.Tween(toast, "rise", nil, 1, SLIDE, placeToast)
+        unseenCount = unseenCount + 1
+        syncLaunchers()
+        if Ph.PillOn() and pill and pill:IsShown() then
+            showPillNotify(title, text, icon, tileC, a and id or nil, payload)
+        else
+            if not toast then buildToast() end
+            toast.shownAt = now()
+            toast:Show()
+            K.Tween(toast, "rise", nil, 1, SLIDE, placeToast)
+            toast.title:SetText(title)
+            toast.body:SetText(text or "")
+            K.SetIcon(toast.icon, icon); K.Tint(toast.icon, ink, 1)
+            K.Tint(toast.tile, tileC, 1)
+            toast.app = a and id or nil
+            toast.payload = payload
+        end
     end
-    target.title:SetText(title)
-    target.body:SetText(text or "")
-    K.SetIcon(target.icon, icon); K.Tint(target.icon, ink, 1)
-    K.Tint(target.tile, tileC, 1)
-    target.app = a and id or nil
-    target.payload = payload
 end
 
 -- the red count on an app's icon: a number or short text; nil or 0 clears it
@@ -767,6 +807,291 @@ function Ph.SetBadge(id, n)
     if not a then return end
     a.badge = n
     paintBadge(id)
+    syncLaunchers()
+end
+
+-------------------------------------------------------------------------------
+--  Launchers: minimap button and movable collapsed pill
+-------------------------------------------------------------------------------
+local function unreadSummary()
+    local n, hasText = 0, false
+    for _, a in ipairs(order) do
+        local b = a.badge
+        if type(b) == "number" and b > 0 then n = n + b
+        elseif type(b) == "string" and b ~= "" then hasText = true end
+    end
+    n = n + unseenCount
+    if n > 0 then return n, n > 99 and "99+" or tostring(n) end
+    if hasText then return 1, "!" end
+    return 0, nil
+end
+
+local function uiCursor()
+    local ok, x, y = Quiet("GetCursorPosition", GetCursorPosition)
+    local okS, s = Quiet("UIParent GetEffectiveScale", UIParent.GetEffectiveScale, UIParent)
+    if not (ok and Num(x) and Num(y) and okS and Num(s) and s > 0) then return nil end
+    return x / s, y / s
+end
+
+local function showLauncherTip(owner, dragHint)
+    if not GameTooltip then return end
+    if not Quiet("GameTooltip SetOwner", GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_LEFT") then return end
+    Quiet("GameTooltip AddLine", GameTooltip.AddLine, GameTooltip, "iZeroth", 0.62, 0.91, 1)
+    local count = unreadSummary()
+    if count > 0 then
+        Quiet("GameTooltip AddLine", GameTooltip.AddLine, GameTooltip,
+            count .. (count == 1 and " unread notification" or " unread notifications"), 0.94, 0.62, 0.15)
+    end
+    Quiet("GameTooltip AddLine", GameTooltip.AddLine, GameTooltip, "Left-click: Toggle phone", 0.85, 0.88, 0.92)
+    Quiet("GameTooltip AddLine", GameTooltip.AddLine, GameTooltip, "Right-click: Settings", 0.85, 0.88, 0.92)
+    Quiet("GameTooltip AddLine", GameTooltip.AddLine, GameTooltip, dragHint, 0.60, 0.64, 0.70)
+    Quiet("GameTooltip Show", GameTooltip.Show, GameTooltip)
+end
+
+local function hideLauncherTip()
+    if GameTooltip then Quiet("GameTooltip Hide", GameTooltip.Hide, GameTooltip) end
+end
+
+local function placeMinimap()
+    if not (minimapBtn and Minimap) then return end
+    local deg = Num(K.DB().minimapAngle) or 220
+    local rad = math.rad(deg)
+    local okW, mw = Quiet("Minimap GetWidth", Minimap.GetWidth, Minimap)
+    local r = ((okW and Num(mw) or 140) / 2) + 6
+    minimapBtn:ClearAllPoints()
+    minimapBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * r, math.sin(rad) * r)
+end
+
+local function buildMinimap()
+    if minimapBtn or not Minimap then return end
+    local mb = CreateFrame("Button", "iZerothMinimapButton", Minimap)
+    mb:SetSize(31, 31)
+    mb:SetFrameStrata("MEDIUM")
+    Quiet("minimap SetFrameLevel", mb.SetFrameLevel, mb, 8)
+    mb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    mb:RegisterForDrag("LeftButton")
+
+    local bg = K.Tex(mb, "circle", "BACKGROUND", 0)
+    bg:SetSize(28, 28); bg:SetPoint("CENTER")
+    K.Tint(bg, BEZEL_C, 0.96)
+    local ring = K.Tex(mb, "ring", "BORDER", 0)
+    ring:SetSize(30, 30); ring:SetPoint("CENTER")
+    K.Tint(ring, C.white, 0.24)
+    local hring = K.Tex(mb, "ring", "BORDER", 1)
+    hring:SetSize(30, 30); hring:SetPoint("CENTER")
+    K.Tint(hring, C.teal, 0)
+
+    mb.icon = K.Icon(mb, "phone", 16, C.teal, 1, "ARTWORK")
+    mb.icon:SetPoint("CENTER")
+
+    mb.badge = CreateFrame("Frame", nil, mb)
+    mb.badge:SetSize(14, 14)
+    mb.badge:SetPoint("CENTER", mb, "TOPRIGHT", -3, -3)
+    local bb = K.Tex(mb.badge, "circle", "OVERLAY", 3); bb:SetAllPoints(); K.Tint(bb, RED, 1)
+    mb.badge.text = K.Text(mb.badge, 9, C.white, "medium", { justify = "CENTER" })
+    mb.badge.text:SetPoint("CENTER", 0, 0)
+    mb.badge:Hide()
+
+    mb:SetScript("OnClick", function(_, btn)
+        if btn == "RightButton" then
+            if Ph.IsShown() and current == "settings" then Ph.Hide() else Ph.Open("settings") end
+        else
+            Ph.Toggle()
+        end
+    end)
+    mb:SetScript("OnDragStart", function(self)
+        hideLauncherTip()
+        self:SetScript("OnUpdate", function()
+            local okC, mx, my = Quiet("Minimap GetCenter", Minimap.GetCenter, Minimap)
+            local okS, ms = Quiet("Minimap GetEffectiveScale", Minimap.GetEffectiveScale, Minimap)
+            local okP, cx, cy = Quiet("GetCursorPosition", GetCursorPosition)
+            if not (okC and Num(mx) and Num(my) and okS and Num(ms) and ms > 0 and okP and Num(cx) and Num(cy)) then return end
+            local deg = math.deg(math.atan2(cy / ms - my, cx / ms - mx)) % 360
+            K.DB().minimapAngle = floor(deg + 0.5)
+            placeMinimap()
+        end)
+    end)
+    mb:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+    end)
+    mb:SetScript("OnEnter", function(self) showLauncherTip(self, "Drag: Move around minimap") end)
+    mb:SetScript("OnLeave", hideLauncherTip)
+    K.Hover(mb, hring, 0, 0.75)
+
+    minimapBtn = mb
+    placeMinimap()
+end
+
+local function placePill(w)
+    if not pill then return end
+    local cx, cy = pillPoint(w or pill:GetWidth())
+    pill:ClearAllPoints()
+    pill:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
+end
+
+local function applyPillExpand(v)
+    if not pill then return end
+    pill.exp = v
+    local baseW = pill.hasUnread and PILL_BADGE_W or PILL_W
+    local w = baseW + (PILL_EXP_W - baseW) * v
+    pill:SetWidth(w)
+    placePill(w)
+    if pill.nText then pill.nText:SetAlpha(max(0, (v - 0.35) / 0.65)) end
+    if pill.dot then pill.dot:SetAlpha(pill.hasUnread and 0 or max(0, 0.30 * (1 - v * 2.5))) end
+    if v <= 0.01 and not pill.nShownAt then
+        K.SetIcon(pill.icon, "phone")
+        K.Tint(pill.icon, C.teal, 1)
+    end
+end
+
+showPillNotify = function(title, text, icon, color, appId, payload)
+    if not pill then return end
+    pill.nApp = appId
+    pill.nPayload = payload
+    pill.nShownAt = now()
+    K.SetIcon(pill.icon, icon or "check")
+    K.Tint(pill.icon, color or C.teal, 1)
+    local msg = (text and text ~= "") and (title .. ": " .. text) or title
+    pill.nText:SetText(msg)
+    K.Tween(pill, "expand", pill.exp or 0, 1, 0.22, applyPillExpand)
+end
+
+collapsePillNotify = function(instant)
+    if not pill then return end
+    pill.nShownAt = nil
+    pill.nApp = nil
+    pill.nPayload = nil
+    K.Tween(pill, "expand", pill.exp or 0, 0, instant and 0 or 0.20, applyPillExpand)
+end
+
+local function buildPill()
+    if pill then return end
+    local p = CreateFrame("Button", "iZerothPill", UIParent)
+    p:SetFrameStrata("DIALOG")
+    p:SetSize(PILL_W, PILL_H)
+    p:EnableMouse(true)
+    p:SetMovable(true)
+    K.Panel(p, { pill = PILL_H })
+    local edge = K.Mix(BEZEL_C, C.white, 0.18)
+    p.bg.border:SetVertexColor(edge[1], edge[2], edge[3], 0.98)
+    p.bg.fill:SetVertexColor(BEZEL_C[1], BEZEL_C[2], BEZEL_C[3], 1)
+
+    local ph = K.PillShape(p, PILL_H, "BACKGROUND", -4, p, 1)
+    ph:SetVertexColor(1, 1, 1, 1)
+
+    p.icon = K.Icon(p, "phone", 14, C.teal, 1, "ARTWORK")
+    p.icon:SetPoint("LEFT", p, "LEFT", 11, 0)
+
+    p.dot = K.Tex(p, "circle", "ARTWORK", 1)
+    p.dot:SetSize(6, 6)
+    p.dot:SetPoint("RIGHT", p, "RIGHT", -11, 0)
+    K.Tint(p.dot, C.white, 0.30)
+
+    p.badge = CreateFrame("Frame", nil, p)
+    p.badge:SetSize(18, 18)
+    p.badge:SetPoint("RIGHT", p, "RIGHT", -6, 0)
+    local pb = K.Tex(p.badge, "circle", "OVERLAY", 3); pb:SetAllPoints(); K.Tint(pb, RED, 1)
+    p.badge.text = K.Text(p.badge, 10, C.white, "medium", { justify = "CENTER" })
+    p.badge.text:SetPoint("CENTER", 0, 0)
+    p.badge:Hide()
+
+    p.nText = K.Text(p, SIZE.label, C.white, "medium", { alpha = 0, width = PILL_EXP_W - 62 })
+    p.nText:SetPoint("LEFT", p.icon, "RIGHT", 7, 0)
+
+    p.exp = 0
+    p.hasUnread = false
+
+    p:SetScript("OnMouseDown", function(self, btn)
+        if btn ~= "LeftButton" then return end
+        local ux, uy = uiCursor()
+        if not ux then return end
+        local cx, cy = pillPoint(self:GetWidth())
+        self.__press = { sx = ux, sy = uy, ox = cx, oy = cy, dragged = false }
+        self:SetScript("OnUpdate", function(f)
+            local pr = f.__press
+            if not pr then f:SetScript("OnUpdate", nil); return end
+            local nx, ny = uiCursor()
+            if not nx then return end
+            if not pr.dragged and (abs(nx - pr.sx) > 4 or abs(ny - pr.sy) > 4) then
+                pr.dragged = true
+                hideLauncherTip()
+            end
+            if pr.dragged then
+                local W, H = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
+                local w = f:GetWidth() or PILL_W
+                local tx = max(w / 2 + 4, min(W - w / 2 - 4, pr.ox + nx - pr.sx))
+                local ty = max(PILL_H / 2 + 4, min(H - PILL_H / 2 - 4, pr.oy + ny - pr.sy))
+                local d = K.DB(); d.pos = d.pos or {}
+                d.pos.pill = { cx = tx, cy = ty }
+                placePill(w)
+            end
+        end)
+    end)
+    p:SetScript("OnMouseUp", function(self, btn)
+        if btn == "RightButton" then
+            if over(self) then Ph.Open("settings") end
+            return
+        end
+        if btn ~= "LeftButton" then return end
+        self:SetScript("OnUpdate", nil)
+        local pr = self.__press
+        self.__press = nil
+        if pr and pr.dragged then return end
+        if not over(self) then return end
+        hideLauncherTip()
+        local appId, payload = self.nApp, self.nPayload
+        collapsePillNotify(true)
+        if appId then Ph.Open(appId, payload) else Ph.Show() end
+    end)
+    p:SetScript("OnEnter", function(self)
+        if not self.__press then showLauncherTip(self, "Drag: Move pill") end
+    end)
+    p:SetScript("OnLeave", hideLauncherTip)
+    K.Hover(p, ph, 0, 0.08)
+
+    pill = p
+    placePill(PILL_W)
+end
+
+syncLaunchers = function()
+    local on = Ph.ModeOn()
+    local count, label = unreadSummary()
+
+    if on and Ph.MinimapOn() then
+        buildMinimap()
+        if minimapBtn then
+            minimapBtn:Show()
+            if label then
+                minimapBtn.badge.text:SetText(label)
+                minimapBtn.badge:Show()
+            else
+                minimapBtn.badge:Hide()
+            end
+        end
+    elseif minimapBtn then
+        minimapBtn:Hide()
+    end
+
+    if on and Ph.PillOn() then
+        buildPill()
+        if pill then
+            pill.hasUnread = label ~= nil
+            if label then
+                pill.badge.text:SetText(label)
+                pill.badge:Show()
+            else
+                pill.badge:Hide()
+            end
+            applyPillExpand(pill.exp or 0)
+            if not Ph.IsShown() and not (frame and frame.__closing) then
+                pill:SetAlpha(1)
+                pill:Show()
+            end
+        end
+    elseif pill then
+        collapsePillNotify(true)
+        pill:Hide()
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -978,23 +1303,48 @@ function Ph.Show(app)
     elseif wasHidden and apps[current] then
         call(apps[current], "OnShow", pages[current])
     end
-    if not wasHidden then return end
+    unseenCount = 0
+    if not wasHidden then
+        syncLaunchers()
+        return
+    end
     dismissToast()
+    collapsePillNotify(true)
     frame.__closing = nil
+    frame.__fromPill = Ph.PillOn()
+    syncLaunchers()
     frame:Show()
     paintStatus()
     if current == "home" then Ph.RefreshHome() end
-    K.Tween(frame, "slide", frame.__v or 0, 1, SLIDE, function(v) frame.__v = v; anchor(v); frame:SetAlpha(min(1, 0.2 + v)) end)
+    K.Tween(frame, "slide", frame.__v or 0, 1, SLIDE, function(v)
+        frame.__v = v
+        anchor(v)
+        frame:SetAlpha(frame.__fromPill and min(1, v * 1.4) or min(1, 0.2 + v))
+        if frame.__fromPill and pill and pill:IsShown() then pill:SetAlpha(max(0, 1 - v * 2.5)) end
+    end, function()
+        if pill and Ph.IsShown() then pill:Hide() end
+    end)
 end
 function Ph.Hide()
     if not Ph.IsShown() then return end
     frame.__closing = true
     leaving(current)
     if banner then banner:Hide() end
-    K.Tween(frame, "slide", frame.__v or 1, 0, SLIDE, function(v) frame.__v = v; anchor(v); frame:SetAlpha(min(1, 0.2 + v)) end, function()
+    frame.__fromPill = Ph.PillOn()
+    if frame.__fromPill then
+        buildPill()
+        if pill then pill:SetAlpha(0); pill:Show() end
+    end
+    K.Tween(frame, "slide", frame.__v or 1, 0, SLIDE, function(v)
+        frame.__v = v
+        anchor(v)
+        frame:SetAlpha(frame.__fromPill and min(1, v * 1.4) or min(1, 0.2 + v))
+        if frame.__fromPill and pill then pill:SetAlpha(max(0, 1 - v * 2.5)) end
+    end, function()
         if frame.__closing then
             frame:Hide()
             frame.__closing = nil
+            syncLaunchers()
         end
     end)
 end
@@ -1049,7 +1399,20 @@ function Ph.SetMode(on)
         if toast then toast:Hide() end
         say("phone off.")
     end
+    syncLaunchers()
     for _, fn in ipairs(modeListeners) do pcall(fn, on) end
+end
+
+function Ph.SetMinimap(on)
+    Z.DB().minimap = on and true or false
+    syncLaunchers()
+end
+
+function Ph.SetPill(on)
+    on = on and true or false
+    Z.DB().pill = on
+    if not on and frame then frame.__fromPill = nil end
+    syncLaunchers()
 end
 
 function Ph.SetScale(s)
@@ -1059,11 +1422,15 @@ end
 
 -- for tests: what the phone shows
 function Ph.State()
+    local unread = unreadSummary()
     return { mode = Ph.ModeOn(), shown = Ph.IsShown(), app = current, time = status.time and status.time:GetText(),
         battery = status.pctValue, banner = banner and banner:IsShown() and { title = banner.title:GetText(), body = banner.body:GetText(), payload = banner.payload } or nil,
         toast = toast and toast:IsShown() and { title = toast.title:GetText(), body = toast.body:GetText(), payload = toast.payload } or nil,
         island = islandAct and { id = islandAct.id, text = islandAct.text, app = islandAct.app } or nil,
         backLabel = status.back and status.back:IsShown() and status.backText and status.backText:GetText() or nil,
+        minimap = minimapBtn ~= nil and minimapBtn:IsShown(),
+        pill = pill ~= nil and pill:IsShown(),
+        unread = unread,
         last = Ph.last, widget = home.wMain and home.wMain:GetText() }
 end
 function Ph.Frame() return frame end
@@ -1071,6 +1438,8 @@ function Ph.Screen() return screen end
 function Ph.HomeButton() return status.homeButton end
 function Ph.BackButton() return status.back end
 function Ph.IslandButton() return status.island end
+function Ph.MinimapButton() return minimapBtn end
+function Ph.PillButton() return pill end
 function Ph.AppButton(id) return appButtons[id] end
 function Ph.Page(name) return pages[name] end
 
@@ -1083,7 +1452,19 @@ if not SlashCmdList then SlashCmdList = {} end
 SlashCmdList.IZEROTH = function(msg)
     msg = string.lower(string.gsub(msg or "", "^%s*(.-)%s*$", "%1"))
     if msg == "mode" then Ph.SetMode(not Ph.ModeOn())
-    elseif msg == "reset" then local d = K.DB(); if d.pos then d.pos.phone = nil end; if frame and Ph.IsShown() then anchor(1) end
+    elseif msg == "minimap" then
+        Ph.SetMinimap(not Ph.MinimapOn())
+        say(Ph.MinimapOn() and "minimap icon shown." or "minimap icon hidden.")
+    elseif msg == "pill" then
+        Ph.SetPill(not Ph.PillOn())
+        say(Ph.PillOn() and "floating pill shown." or "floating pill hidden.")
+    elseif msg == "reset" then
+        local d = K.DB()
+        if d.pos then d.pos.phone = nil; d.pos.pill = nil end
+        d.minimapAngle = nil
+        placeMinimap()
+        if pill then placePill() end
+        if frame and Ph.IsShown() then anchor(1) end
     elseif msg ~= "" and apps[msg] then Ph.Open(msg)
     else Ph.Toggle() end
 end
@@ -1100,6 +1481,7 @@ driver:SetScript("OnUpdate", function(_, dt)
     if wacc < 1 then return end
     wacc = 0
     if toast and toast:IsShown() and toast.shownAt and now() - toast.shownAt > BANNER_FOR then toast.shownAt = nil; dismissToast() end
+    if pill and pill.nShownAt and now() - pill.nShownAt > BANNER_FOR then collapsePillNotify() end
 end)
 driver:RegisterEvent("PLAYER_LOGIN")
 pcall(driver.RegisterEvent, driver, "UPDATE_INVENTORY_DURABILITY")
@@ -1108,6 +1490,8 @@ driver:SetScript("OnEvent", function(_, e)
         if Ph.ModeOn() then
             local ok, err = pcall(build)
             if not ok then Z.failures["phone"] = tostring(err) end
+            local okL, errL = pcall(syncLaunchers)
+            if not okL then Z.failures["launchers"] = tostring(errL) end
         end
     elseif e == "UPDATE_INVENTORY_DURABILITY" then
         if frame then paintStatus() end
