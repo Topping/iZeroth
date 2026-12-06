@@ -188,7 +188,7 @@ end
 local function applyIsland(v)
     status.islandExp = v
     if not status.island then return end
-    local w = 84 + (176 - 84) * v
+    local w = 72 + (176 - 72) * v
     status.island:SetWidth(w)
     if status.lens then status.lens:SetAlpha(max(0, 1 - v * 2.5)) end
     local ca = max(0, (v - 0.35) / 0.65)
@@ -1159,13 +1159,13 @@ local function build()
         K.Tint(t, BEZEL_C, 1)
     end
     local island = CreateFrame("Button", nil, chrome)
-    island:SetSize(84, 24)
+    island:SetSize(72, 24)
     island:SetPoint("TOP", chrome, "TOP", 0, -9)
     island:EnableMouse(false)
     local isl = K.PillShape(island, 24, "OVERLAY", 5)
     isl:SetVertexColor(0, 0, 0, 1)
     local lens = K.Tex(island, "circle", "OVERLAY", 6)
-    lens:SetSize(8, 8); lens:SetPoint("RIGHT", island, "RIGHT", -10, 0); lens:SetVertexColor(0.10, 0.13, 0.20, 1)
+    lens:SetSize(8, 8); lens:SetPoint("RIGHT", island, "RIGHT", -9, 0); lens:SetVertexColor(0.10, 0.13, 0.20, 1)
     local islIcon = K.Icon(island, "check", 13, C.teal, 0, "OVERLAY")
     islIcon:SetPoint("LEFT", island, "LEFT", 10, 0)
     local islText = K.Text(island, SIZE.label, C.white, "medium", { alpha = 0, width = 136 })
@@ -1178,21 +1178,21 @@ local function build()
     end)
     status.island, status.lens, status.islIcon, status.islText = island, lens, islIcon, islText
     status.time = K.Text(chrome, 14, C.white, "medium", { justify = "CENTER" })
-    status.time:SetPoint("CENTER", chrome, "TOPLEFT", 56, -21)
+    status.time:SetPoint("CENTER", chrome, "TOPLEFT", 52, -21)
     status.battery = K.Tex(chrome, "battery", "OVERLAY", 3)
     status.battery:SetSize(26, 13)
-    status.battery:SetPoint("RIGHT", chrome, "TOPRIGHT", -20, -21)
+    status.battery:SetPoint("RIGHT", chrome, "TOPRIGHT", -15, -21)
     status.battery:SetVertexColor(1, 1, 1, 0.55)
     status.fill = K.Solid(chrome, "OVERLAY", C.white, 1, 4)
     status.fill:SetHeight(6.5)
     status.fill:SetPoint("TOPLEFT", status.battery, "TOPLEFT", 2.5, -3.25)
-    status.pct = K.Text(chrome, SIZE.label, C.white, "medium", { justify = "RIGHT" })
+    status.pct = K.Text(chrome, SIZE.label - 1, C.white, "medium", { justify = "RIGHT" })
     status.pct:SetPoint("RIGHT", status.battery, "LEFT", -3, 0)
     status.bars = {}
     for i = 1, 4 do
         local b = K.Solid(chrome, "OVERLAY", C.white, 1, 3)
-        b:SetSize(3, 3 + i * 2)
-        b:SetPoint("BOTTOMRIGHT", status.pct, "BOTTOMLEFT", -5 - (4 - i) * 4.5, 1)
+        b:SetSize(2.5, 3 + i * 2)
+        b:SetPoint("BOTTOMRIGHT", status.pct, "BOTTOMLEFT", -4 - (4 - i) * 4, 1)
         status.bars[i] = b
     end
     local hi = CreateFrame("Button", nil, chrome)
