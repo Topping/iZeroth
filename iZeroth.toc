@@ -1,4 +1,4 @@
-## Interface: 16001, 120100, 120105, 11509
+## Interface: 16001
 ## Title: iZeroth
 ## Notes: A smartphone OS for Azeroth with a public app SDK, notifications, Dynamic Island, and touch gestures. /phone
 ## Author: Topping
